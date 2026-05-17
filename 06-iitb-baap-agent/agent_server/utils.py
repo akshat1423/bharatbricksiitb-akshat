@@ -1,4 +1,5 @@
 import logging
+import os
 from typing import Any, AsyncGenerator, AsyncIterator, Optional
 
 from databricks.sdk import WorkspaceClient
@@ -26,13 +27,77 @@ def get_user_workspace_client() -> WorkspaceClient:
     return WorkspaceClient(token=token, auth_type="pat")
 
 
-def get_databricks_host_from_env() -> Optional[str]:
+def get_databricks_host_from_env() -> str:
+    """
+    Get Databricks host from environment configuration.
+    Raises ValueError with clear message if host cannot be determined.
+    """
     try:
         w = WorkspaceClient()
-        return w.config.host
+        host = w.config.host
+        if not host:
+            raise ValueError("Databricks host is not configured in the environment.")
+        return host
     except Exception as e:
-        logging.exception(f"Error getting databricks host from env: {e}")
-        return None
+        error_msg = (
+            "Failed to get Databricks host from environment. "
+            "Please ensure Databricks configuration is properly set up. "
+            "Common causes: missing DATABRICKS_HOST environment variable, "
+            "or ~/.databrickscfg file not configured. "
+            f"Original error: {e}"
+        )
+        logging.exception(error_msg)
+        raise ValueError(error_msg) from e
+
+
+def validate_required_config() -> None:
+    """
+    Validate all required configuration for the agent.
+    Raises ValueError with clear messages for any missing or invalid config.
+    """
+    # Validate CATALOG
+    catalog = os.environ.get("DATABRICKS_CATALOG")
+    if not catalog:
+        raise ValueError(
+            "DATABRICKS_CATALOG environment variable is not set. "
+            "Please set it to your Unity Catalog catalog name (e.g., 'dbdemos_vishesh')."
+        )
+    
+    # Validate SCHEMA
+    schema = os.environ.get("DATABRICKS_SCHEMA")
+    if not schema:
+        raise ValueError(
+            "DATABRICKS_SCHEMA environment variable is not set. "
+            "Please set it to your Unity Catalog schema name (e.g., 'bharat_bricks')."
+        )
+    
+    # Validate GENIE_SPACE_ID
+    genie_space_id = os.environ.get("GENIE_SPACE_ID")
+    if not genie_space_id:
+        raise ValueError(
+            "GENIE_SPACE_ID environment variable is not set. "
+            "Please set it to your Genie space ID (e.g., '01f1294bf4441d919d11ea6b4796f9da')."
+        )
+    
+    # Validate Databricks host
+    try:
+        host = get_databricks_host_from_env()
+        if not host.startswith("https://"):
+            raise ValueError(
+                f"Databricks host must start with 'https://'. Current value: {host}"
+            )
+    except Exception as e:
+        # Re-raise with more context
+        raise ValueError(
+            "Databricks host configuration is invalid. "
+            "Please check your Databricks configuration. "
+            f"Details: {e}"
+        ) from e
+    
+    logging.info(
+        f"Configuration validated successfully: "
+        f"CATALOG={catalog}, SCHEMA={schema}, GENIE_SPACE_ID={genie_space_id}"
+    )
 
 
 async def process_agent_astream_events(
