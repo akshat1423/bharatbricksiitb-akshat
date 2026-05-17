@@ -31,6 +31,7 @@ from agent_server.utils import (
     get_session_id,
     get_user_workspace_client,
     process_agent_astream_events,
+    validate_required_config,
 )
 
 logger = logging.getLogger(__name__)
@@ -84,19 +85,25 @@ def get_current_time() -> str:
 
 def init_mcp_client(workspace_client: WorkspaceClient) -> DatabricksMultiServerMCPClient:
     """Initialize MCP client with Vector Search and Genie servers."""
+    # Validate configuration before proceeding
+    validate_required_config()
+    
     host_name = get_databricks_host_from_env()
+    catalog = os.environ.get("DATABRICKS_CATALOG")
+    schema = os.environ.get("DATABRICKS_SCHEMA")
+    genie_space_id = os.environ.get("GENIE_SPACE_ID")
 
     # Vector Search MCP Server for RAG
     vector_search_server = DatabricksMCPServer(
         name="iitb-posts-search",
-        url=f"{host_name}/api/2.0/mcp/vector-search/{CATALOG}/{SCHEMA}/gold_posts_vs_index",
+        url=f"{host_name}/api/2.0/mcp/vector-search/{catalog}/{schema}/gold_posts_vs_index",
         workspace_client=workspace_client,
     )
 
     # Genie MCP Server for Analytics
     genie_server = DatabricksMCPServer(
         name="iitb-analytics",
-        url=f"{host_name}/api/2.0/mcp/genie/{GENIE_SPACE_ID}",
+        url=f"{host_name}/api/2.0/mcp/genie/{genie_space_id}",
         workspace_client=workspace_client,
     )
 
@@ -105,6 +112,9 @@ def init_mcp_client(workspace_client: WorkspaceClient) -> DatabricksMultiServerM
 
 async def init_agent(workspace_client: Optional[WorkspaceClient] = None):
     """Initialize the agent with MCP tools."""
+    # Validate configuration at agent initialization
+    validate_required_config()
+    
     ws_client = workspace_client or sp_workspace_client
     mcp_client = init_mcp_client(ws_client)
 
