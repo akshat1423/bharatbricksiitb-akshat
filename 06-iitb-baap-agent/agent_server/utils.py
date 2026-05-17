@@ -1,4 +1,5 @@
 import logging
+import os
 from typing import Any, AsyncGenerator, AsyncIterator, Optional
 
 from databricks.sdk import WorkspaceClient
@@ -26,13 +27,65 @@ def get_user_workspace_client() -> WorkspaceClient:
     return WorkspaceClient(token=token, auth_type="pat")
 
 
-def get_databricks_host_from_env() -> Optional[str]:
+def get_databricks_host_from_env() -> str:
+    """
+    Get Databricks host from environment configuration.
+    Raises ValueError with clear error message if configuration is invalid.
+    """
     try:
         w = WorkspaceClient()
-        return w.config.host
+        host = w.config.host
+        if not host:
+            raise ValueError(
+                "Databricks host not found in configuration. "
+                "Please ensure DATABRICKS_HOST environment variable is set or "
+                "~/.databrickscfg is properly configured."
+            )
+        # Ensure host starts with https://
+        if not host.startswith("https://"):
+            # Try to prepend https:// if missing
+            host = f"https://{host}"
+        return host.rstrip("/")
     except Exception as e:
-        logging.exception(f"Error getting databricks host from env: {e}")
-        return None
+        error_msg = (
+            f"Failed to get Databricks host from environment: {e}. "
+            "Please verify your Databricks configuration. "
+            "Set DATABRICKS_HOST environment variable or configure ~/.databrickscfg. "
+            "For more details, see: https://docs.databricks.com/en/dev-tools/auth.html"
+        )
+        logging.exception(error_msg)
+        raise ValueError(error_msg) from e
+
+
+def validate_agent_config(catalog: str, schema: str, genie_space_id: str) -> None:
+    """
+    Validate required configuration for the agent.
+    Raises ValueError with clear error messages for any invalid/missing configuration.
+    """
+    errors = []
+    
+    if not catalog or not isinstance(catalog, str) or catalog.strip() == "":
+        errors.append(
+            "DATABRICKS_CATALOG environment variable is missing or empty. "
+            "Please set it to a valid catalog name (e.g., 'dbdemos_vishesh')."
+        )
+    
+    if not schema or not isinstance(schema, str) or schema.strip() == "":
+        errors.append(
+            "DATABRICKS_SCHEMA environment variable is missing or empty. "
+            "Please set it to a valid schema name (e.g., 'bharat_bricks')."
+        )
+    
+    if not genie_space_id or not isinstance(genie_space_id, str) or genie_space_id.strip() == "":
+        errors.append(
+            "GENIE_SPACE_ID environment variable is missing or empty. "
+            "Please set it to a valid Genie space ID (e.g., '01f1294bf4441d919d11ea6b4796f9da')."
+        )
+    
+    if errors:
+        error_msg = "Agent configuration validation failed:\n" + "\n".join(f"- {error}" for error in errors)
+        logging.error(error_msg)
+        raise ValueError(error_msg)
 
 
 async def process_agent_astream_events(

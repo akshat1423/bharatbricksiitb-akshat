@@ -23,6 +23,7 @@ from mlflow.types.responses import (
     ResponsesAgentRequest,
     ResponsesAgentResponse,
     ResponsesAgentStreamEvent,
+    create_text_delta,
     to_chat_completions_input,
 )
 
@@ -31,6 +32,7 @@ from agent_server.utils import (
     get_session_id,
     get_user_workspace_client,
     process_agent_astream_events,
+    validate_agent_config,
 )
 
 logger = logging.getLogger(__name__)
@@ -84,19 +86,32 @@ def get_current_time() -> str:
 
 def init_mcp_client(workspace_client: WorkspaceClient) -> DatabricksMultiServerMCPClient:
     """Initialize MCP client with Vector Search and Genie servers."""
+    # Validate configuration before constructing URLs
+    validate_agent_config(CATALOG, SCHEMA, GENIE_SPACE_ID)
     host_name = get_databricks_host_from_env()
+
+    # Ensure host_name is valid (get_databricks_host_from_env now raises ValueError on failure)
+    if not host_name:
+        raise ValueError("Databricks host is not available after validation.")
+    
+    # Construct URLs with validated components
+    vector_search_url = f"{host_name}/api/2.0/mcp/vector-search/{CATALOG}/{SCHEMA}/gold_posts_vs_index"
+    genie_url = f"{host_name}/api/2.0/mcp/genie/{GENIE_SPACE_ID}"
+    
+    logger.info(f"Initializing MCP client with vector search URL: {vector_search_url}")
+    logger.info(f"Initializing MCP client with Genie URL: {genie_url}")
 
     # Vector Search MCP Server for RAG
     vector_search_server = DatabricksMCPServer(
         name="iitb-posts-search",
-        url=f"{host_name}/api/2.0/mcp/vector-search/{CATALOG}/{SCHEMA}/gold_posts_vs_index",
+        url=vector_search_url,
         workspace_client=workspace_client,
     )
 
     # Genie MCP Server for Analytics
     genie_server = DatabricksMCPServer(
         name="iitb-analytics",
-        url=f"{host_name}/api/2.0/mcp/genie/{GENIE_SPACE_ID}",
+        url=genie_url,
         workspace_client=workspace_client,
     )
 
@@ -106,7 +121,17 @@ def init_mcp_client(workspace_client: WorkspaceClient) -> DatabricksMultiServerM
 async def init_agent(workspace_client: Optional[WorkspaceClient] = None):
     """Initialize the agent with MCP tools."""
     ws_client = workspace_client or sp_workspace_client
-    mcp_client = init_mcp_client(ws_client)
+    try:
+        mcp_client = init_mcp_client(ws_client)
+    except ValueError as e:
+        logger.error(f"Configuration validation failed: {e}")
+        raise
+    except Exception as e:
+        logger.error(f"Failed to initialize MCP client: {e}")
+        raise RuntimeError(
+            f"Failed to initialize MCP client: {e}. "
+            "Please check your Databricks configuration and network connectivity."
+        ) from e
 
     tools = [get_current_time]
     try:
@@ -142,7 +167,32 @@ async def stream_handler(
     if session_id := get_session_id(request):
         mlflow.update_current_trace(metadata={"mlflow.trace.session": session_id})
 
-    agent = await init_agent()
+    try:
+        agent = await init_agent()
+    except (ValueError, RuntimeError) as e:
+        logger.error(f"Agent initialization failed: {e}")
+        # Yield an error message to the user
+        error_event = ResponsesAgentStreamEvent(
+            **create_text_delta(
+                delta=f"Agent initialization failed due to configuration error: {str(e)}. "
+                      "Please contact the system administrator.",
+                item_id="config_error"
+            )
+        )
+        yield error_event
+        return
+    except Exception as e:
+        logger.error(f"Unexpected error during agent initialization: {e}")
+        error_event = ResponsesAgentStreamEvent(
+            **create_text_delta(
+                delta="An unexpected error occurred during agent initialization. "
+                      "Please try again later or contact support.",
+                item_id="unexpected_error"
+            )
+        )
+        yield error_event
+        return
+
     messages = {"messages": to_chat_completions_input([i.model_dump() for i in request.input])}
 
     async for event in process_agent_astream_events(
