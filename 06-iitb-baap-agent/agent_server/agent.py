@@ -84,19 +84,35 @@ def get_current_time() -> str:
 
 def init_mcp_client(workspace_client: WorkspaceClient) -> DatabricksMultiServerMCPClient:
     """Initialize MCP client with Vector Search and Genie servers."""
+    # Validate configuration before proceeding
+    from agent_server.utils import validate_required_config
+    validate_required_config()
+    
     host_name = get_databricks_host_from_env()
-
+    
+    # These environment variables are guaranteed to be present after validation
+    catalog = os.environ.get("DATABRICKS_CATALOG")
+    schema = os.environ.get("DATABRICKS_SCHEMA")
+    genie_space_id = os.environ.get("GENIE_SPACE_ID")
+    
+    # Construct URLs with validated values
+    vector_search_url = f"{host_name}/api/2.0/mcp/vector-search/{catalog}/{schema}/gold_posts_vs_index"
+    genie_url = f"{host_name}/api/2.0/mcp/genie/{genie_space_id}"
+    
+    logger.info(f"Initializing MCP client with Vector Search URL: {vector_search_url}")
+    logger.info(f"Initializing MCP client with Genie URL: {genie_url}")
+    
     # Vector Search MCP Server for RAG
     vector_search_server = DatabricksMCPServer(
         name="iitb-posts-search",
-        url=f"{host_name}/api/2.0/mcp/vector-search/{CATALOG}/{SCHEMA}/gold_posts_vs_index",
+        url=vector_search_url,
         workspace_client=workspace_client,
     )
 
     # Genie MCP Server for Analytics
     genie_server = DatabricksMCPServer(
         name="iitb-analytics",
-        url=f"{host_name}/api/2.0/mcp/genie/{GENIE_SPACE_ID}",
+        url=genie_url,
         workspace_client=workspace_client,
     )
 
