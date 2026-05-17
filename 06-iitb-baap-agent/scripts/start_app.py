@@ -53,6 +53,8 @@ class ProcessManager:
         self.frontend_log = None
         self.port = port
         self.no_ui = no_ui
+        # Track frontend port separately
+        self.frontend_port = None
 
     def check_ports(self):
         """Check that required ports are available before starting processes."""
@@ -66,7 +68,9 @@ class ProcessManager:
             )
 
         if not self.no_ui:
+            # Determine frontend port
             frontend_port = int(os.environ.get("CHAT_APP_PORT", os.environ.get("PORT", "3000")))
+            self.frontend_port = frontend_port
 
             if backend_port == frontend_port:
                 print(
@@ -123,7 +127,8 @@ class ProcessManager:
                     elif self.backend_ready and self.frontend_ready:
                         print("\n" + "=" * 50)
                         print("✓ Both frontend and backend are ready!")
-                        print(f"✓ Open the frontend at http://localhost:{self.port}")
+                        # Use the actual frontend port, not the backend port
+                        print(f"✓ Open the frontend at http://localhost:{self.frontend_port}")
                         print("=" * 50 + "\n")
 
             process.wait()
@@ -212,6 +217,10 @@ class ProcessManager:
         load_dotenv(dotenv_path=Path(__file__).parent.parent / ".env", override=True)
         if not os.environ.get("DATABRICKS_APP_NAME"):
             self.check_ports()
+        else:
+            # If check_ports wasn't called, still need to set frontend_port when not in no_ui mode
+            if not self.no_ui:
+                self.frontend_port = int(os.environ.get("CHAT_APP_PORT", os.environ.get("PORT", "3000")))
 
         if not self.no_ui:
             if not self.clone_frontend_if_needed():
